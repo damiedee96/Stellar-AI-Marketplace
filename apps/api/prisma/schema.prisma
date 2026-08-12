@@ -1,0 +1,196 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Users & Auth
+// ─────────────────────────────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String
+  passwordHash  String?
+  walletAddress String?   @unique
+  role          UserRole  @default(BUYER)
+  avatarUrl     String?
+  bio           String?
+  website       String?
+  isVerified    Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  services     Service[]
+  transactions Transaction[]
+  reviews      Review[]
+  credits      PrepaidCredit[]
+
+  @@map("users")
+}
+
+enum UserRole {
+  BUYER
+  PROVIDER
+  ADMIN
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AI Services
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Service {
+  id           String        @id @default(uuid())
+  name         String
+  slug         String        @unique
+  description  String
+  category     String
+  tags         String[]
+  endpoint     String
+  status       ServiceStatus @default(DRAFT)
+  isVerified   Boolean       @default(false)
+  providerId   String
+  provider     User          @relation(fields: [providerId], references: [id])
+
+  // Schemas for AI-to-AI discovery
+  inputSchema  Json?
+  outputSchema Json?
+
+  pricing      Pricing?
+  transactions Transaction[]
+  reviews      Review[]
+  executions   Execution[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("services")
+}
+
+enum ServiceStatus {
+  DRAFT
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+model Pricing {
+  id         String       @id @default(uuid())
+  serviceId  String       @unique
+  service    Service      @relation(fields: [serviceId], references: [id])
+  model      PricingModel
+  amount     Decimal      @db.Decimal(18, 7)
+  currency   String       @default("XLM")
+  unit       String?      // e.g. "request", "token", "page"
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@map("pricing")
+}
+
+enum PricingModel {
+  PER_USE
+  SUBSCRIPTION
+  PREPAID
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Payments & Transactions
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Transaction {
+  id              String            @id @default(uuid())
+  userId          String
+  user            User              @relation(fields: [userId], references: [id])
+  serviceId       String
+  service         Service           @relation(fields: [serviceId], references: [id])
+  pricingModel    PricingModel
+  amount          Decimal           @db.Decimal(18, 7)
+  currency        String            @default("XLM")
+  status          TransactionStatus @default(PENDING)
+  stellarTxHash   String?
+  stellarLedger   Int?
+  metadata        Json?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  executions Execution[]
+
+  @@map("transactions")
+}
+
+enum TransactionStatus {
+  PENDING
+  CONFIRMED
+  SETTLED
+  FAILED
+  REFUNDED
+}
+
+model PrepaidCredit {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  serviceId  String
+  balance    Decimal  @db.Decimal(18, 7)
+  currency   String   @default("XLM")
+  expiresAt  DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([userId, serviceId])
+  @@map("prepaid_credits")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Service Execution
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Execution {
+  id            String          @id @default(uuid())
+  serviceId     String
+  service       Service         @relation(fields: [serviceId], references: [id])
+  transactionId String?
+  transaction   Transaction?    @relation(fields: [transactionId], references: [id])
+  status        ExecutionStatus @default(QUEUED)
+  input         Json
+  output        Json?
+  errorMessage  String?
+  latencyMs     Int?
+  tokensUsed    Int?
+  isAgentCall   Boolean         @default(false)
+  createdAt     DateTime        @default(now())
+  completedAt   DateTime?
+
+  @@map("executions")
+}
+
+enum ExecutionStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Reviews & Reputation
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Review {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  serviceId String
+  service   Service  @relation(fields: [serviceId], references: [id])
+  rating    Int      // 1-5
+  comment   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, serviceId])
+  @@map("reviews")
+}
